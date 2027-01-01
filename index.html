@@ -20,6 +20,7 @@ input, textarea, button { font:inherit }
     textarea { min-height:116px; resize:vertical }
 button { border:0; border-radius:10px; padding:11px 16px; background:var(--blue); color:white; font-weight:650; cursor:pointer }
     button.secondary { background:#e2e8f0; color:#172033 }
+    button.link { background:none; color:var(--blue); padding:0; border-radius:0; text-decoration:underline }
     button:disabled { opacity:.55; cursor:wait }
     .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px }
 .row { display:flex; align-items:center; justify-content:space-between; gap:12px }
@@ -63,7 +64,17 @@ These are browser-safe connection values; never use a secret or service-role key
       <button id="signInBtn">Sign in</button>
       <button class="secondary" id="signUpBtn">Create account</button>
     </div>
+    <div style="margin-top:10px"><button class="link" id="forgotBtn" type="button">Forgot password?</button></div>
     <div class="status" id="authStatus" role="status"></div>
+  </section>
+
+  <section class="panel hidden" id="resetPanel">
+    <h2 style="margin:0 0 8px;font-size:19px">Set a new password</h2>
+    <p class="muted">You opened the password reset link. Type a new password for your IdeaOS account.</p>
+    <label for="newPassword">New password</label>
+    <input id="newPassword" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+    <div class="actions"><button id="setPasswordBtn">Set new password</button></div>
+    <div class="status" id="resetStatus" role="status"></div>
   </section>
 <section class="hidden" id="appPanel">
     <div class="panel">
@@ -103,6 +114,8 @@ These are browser-safe connection values; never use a secret or service-role key
   const STORAGE_KEY = 'ideaos.connection';
   let client = null;
   let allIdeas = [];
+  const isRecoveryLink = /(^|[#&])type=recovery(&|$)/.test(window.location.hash);
+  const openResetPanel = () => { show('setupPanel', false); show('authPanel', false); show('appPanel', false); show('resetPanel', true); status('resetStatus', 'Type your new password.'); };
 const show = (id, yes) => $(id).classList.toggle('hidden', !yes);
   const status = (id, msg) => $(id).textContent = msg;
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -131,9 +144,11 @@ const show = (id, yes) => $(id).classList.toggle('hidden', !yes);
     const { data, error } = await next.auth.getSession();
     if (error) throw error;
     client = next;
+    client.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') openResetPanel(); });
     saveConnection(url, key);
     $('projectUrl').value = url;
     $('publishableKey').value = key;
+    if (isRecoveryLink) { openResetPanel(); return; }
     show('setupPanel', false);
     show('authPanel', true);
     status('authStatus', data.session && data.session.user ? 'Signed in. Opening IdeaOS…' : 'Connection ready. Sign in or create your account.');
@@ -175,6 +190,29 @@ password.length < 8) return status('authStatus', 'Enter a valid email and a pass
     });
 if (error) return status('authStatus', error.message === 'Invalid login credentials' ? 'Email or password is not correct. If you have no account yet, click Create account first.' : error.message);
     await enterApp(data.user);
+  });
+
+  $('forgotBtn').addEventListener('click', async () => {
+    if (!client) return;
+    const email = $('email').value.trim();
+    if (!email) return status('authStatus', 'Type your email first, then click Forgot password.');
+    const redirectTo = window.location.href.split('#')[0].split('?')[0];
+    const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
+    if (error) return status('authStatus', error.message);
+    status('authStatus', 'Reset email sent. Open the link in your email to set a new password.');
+  });
+
+  $('setPasswordBtn').addEventListener('click', async () => {
+    if (!client) return;
+    const password = $('newPassword').value;
+    if (password.length < 8) return status('resetStatus', 'Type a password of at least 8 characters.');
+    const { data, error } = await client.auth.updateUser({ password });
+    if (error) return status('resetStatus', error.message);
+    $('newPassword').value = '';
+    status('resetStatus', 'Password updated.');
+    show('resetPanel', false);
+    try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
+    if (data.user) await enterApp(data.user);
   });
 
   async function enterApp(user) {
