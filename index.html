@@ -108,7 +108,7 @@
     const key = $('publishableKey').value.trim();
     if (!url || !key) return status('setupStatus', 'Please enter both connection values.');
     try {
-      client = window.supabase.createClient(url, key);
+      client = window.supabase.createClient("https://cqspxdmromjxvvjczlry.supabase.co" , "sb_publishable_LOfVc5zz396FOYrFehnAcw_ExYjM2CN");
       const { data, error } = await client.auth.getSession();
       if (error) throw error;
       show('authPanel', true);
