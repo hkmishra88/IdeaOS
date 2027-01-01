@@ -189,37 +189,3 @@
 })();
 </script>
 </body>
-</html>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>IdeaOS Login</title>
-</head>
-<body>
-    <h1>Login</h1>
-    <form id="login-form">
-        <label for="email">Email:</label>
-        <input type="email" id="email" name="email" required>
-        <label for="password">Password:</label>
-        <input type="password" id="password" name="password" required>
-        <button type="submit">Login</button>
-    </form>
-
-    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
-    <script>
-        document.getElementById('login-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const email = document.getElementById('email').value;
-            const password = document.getElementById('password').value;
-            const response = await axios.post('/api/login', { email, password });
-            if (response.status === 200) {
-                localStorage.setItem('token', response.data.token);
-                window.location.href = '/dashboard';
-            } else {
-                alert('Login failed. Please try again.');
-            }
-        });
-    </script>
-</body>
-</html>
