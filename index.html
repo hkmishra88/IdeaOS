@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172554">
+  <title>IdeaOS — Capture your ideas</title>
+  <style>
+    :root { color-scheme: light; --ink:#172033; --muted:#64748b; --line:#e2e8f0; --blue:#1d4ed8; --bg:#f8fafc; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif }
+    main { width:min(760px,100%); margin:0 auto; padding:24px 16px 56px }
+    header { margin:8px 0 24px }
+    h1 { margin:0; font-size:30px; letter-spacing:-.03em }
+    .sub { color:var(--muted); margin:4px 0 0 }
+    .panel { background:white; border:1px solid var(--line); border-radius:16px; padding:18px; margin:14px 0; box-shadow:0 2px 10px #0f172a08 }
+    label { display:block; font-weight:650; margin:12px 0 6px }
+    input, textarea, button { font:inherit }
+    input, textarea { width:100%; border:1px solid #cbd5e1; border-radius:10px; padding:12px; background:white; color:var(--ink) }
+    textarea { min-height:116px; resize:vertical }
+    button { border:0; border-radius:10px; padding:11px 16px; background:var(--blue); color:white; font-weight:650; cursor:pointer }
+    button.secondary { background:#e2e8f0; color:#172033 }
+    button:disabled { opacity:.55; cursor:wait }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:12px }
+    .hidden { display:none !important }
+    .muted { color:var(--muted); font-size:14px }
+    .status { min-height:24px; color:#334155; font-size:14px; margin-top:8px }
+    .idea { border-top:1px solid var(--line); padding:14px 0 }
+    .idea:first-child { border-top:0 }
+    .idea p { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 7px }
+    .date { color:var(--muted); font-size:12px }
+    .danger { background:#fee2e2; color:#991b1b }
+    @media (max-width:480px) { main { padding:18px 12px 40px } h1 { font-size:27px } .panel { padding:15px } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>IdeaOS</h1>
+    <p class="sub">Capture now. Organise your thinking over time.</p>
+  </header>
+
+  <section class="panel" id="setupPanel">
+    <h2 style="margin:0 0 8px;font-size:19px">Connect IdeaOS</h2>
+    <p class="muted">Add your Supabase Project URL and Publishable Key. These are browser-safe connection values; never use a secret or service-role key here.</p>
+    <label for="projectUrl">Supabase Project URL</label>
+    <input id="projectUrl" type="url" placeholder="https://your-project.supabase.co" autocomplete="url">
+    <label for="publishableKey">Supabase Publishable Key</label>
+    <input id="publishableKey" type="text" placeholder="sb_publishable_..." autocomplete="off">
+    <div class="actions"><button id="connectBtn">Connect</button></div>
+    <div class="status" id="setupStatus" role="status"></div>
+  </section>
+
+  <section class="panel hidden" id="authPanel">
+    <h2 style="margin:0 0 8px;font-size:19px">Your private IdeaOS account</h2>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="At least 8 characters">
+    <div class="actions">
+      <button id="signInBtn">Sign in</button>
+      <button class="secondary" id="signUpBtn">Create account</button>
+    </div>
+    <div class="status" id="authStatus" role="status"></div>
+  </section>
+
+  <section class="hidden" id="appPanel">
+    <div class="panel">
+      <div class="row">
+        <div><strong>Your idea space</strong><div class="muted" id="accountLabel"></div></div>
+        <button class="secondary" id="signOutBtn">Sign out</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h2 style="margin:0 0 8px;font-size:19px">Capture an idea</h2>
+      <label for="ideaText">What's on your mind?</label>
+      <textarea id="ideaText" placeholder="Write or paste a thought. You don't need to choose a category."></textarea>
+      <div class="actions"><button id="saveBtn">Save idea</button></div>
+      <div class="status" id="saveStatus" role="status"></div>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <h2 style="margin:0;font-size:19px">Your ideas</h2>
+        <button class="secondary" id="refreshBtn">Refresh</button>
+      </div>
+      <label for="searchBox">Search your ideas</label>
+      <input id="searchBox" type="search" placeholder="Search words in your ideas">
+      <div id="ideaList" style="margin-top:12px"><p class="muted">Loading your ideas…</p></div>
+      <div class="status" id="listStatus" role="status"></div>
+    </div>
+  </section>
+  <p class="muted" style="text-align:center;margin-top:24px">IdeaOS starter · Your ideas are stored in your Supabase database.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let client = null;
+  let allIdeas = [];
+  const show = (id, yes) => $(id).classList.toggle('hidden', !yes);
+  const status = (id, msg) => $(id).textContent = msg;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  $('connectBtn').addEventListener('click', async () => {
+    const url = $('projectUrl').value.trim();
+    const key = $('publishableKey').value.trim();
+    if (!url || !key) return status('setupStatus', 'Please enter both connection values.');
+    try {
+      client = window.supabase.createClient(url, key);
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      show('authPanel', true);
+      show('setupPanel', false);
+      status('authStatus', data.session ? 'Existing session found.' : 'Connection ready. Sign in or create your account.');
+      if (data.session) await enterApp(data.session.user);
+    } catch (e) {
+      client = null;
+      status('setupStatus', 'Could not connect: ' + e.message);
+    }
+  });
+
+  $('signUpBtn').addEventListener('click', async () => {
+    if (!client) return;
+    const email = $('email').value.trim(), password = $('password').value;
+    if (!email || password.length < 8) return status('authStatus', 'Enter a valid email and a password of at least 8 characters.');
+    const { data, error } = await client.auth.signUp({ email, password });
+    if (error) return status('authStatus', error.message);
+    status('authStatus', data.session ? 'Account created. Opening IdeaOS…' : 'Account created. Check your email to confirm, then return here and sign in.');
+    if (data.session) await enterApp(data.user);
+  });
+
+  $('signInBtn').addEventListener('click', async () => {
+    if (!client) return;
+    const { data, error } = await client.auth.signInWithPassword({
+      email: $('email').value.trim(), password: $('password').value
+    });
+    if (error) return status('authStatus', error.message);
+    await enterApp(data.user);
+  });
+
+  async function enterApp(user) {
+    show('authPanel', false); show('setupPanel', false); show('appPanel', true);
+    $('accountLabel').textContent = user.email || 'Signed in';
+    await loadIdeas();
+  }
+
+  $('signOutBtn').addEventListener('click', async () => {
+    await client.auth.signOut();
+    show('appPanel', false); show('authPanel', true);
+    status('authStatus', 'You have signed out.');
+  });
+
+  $('saveBtn').addEventListener('click', async () => {
+    const content = $('ideaText').value.trim();
+    if (!content) return status('saveStatus', 'Write an idea before saving.');
+    $('saveBtn').disabled = true;
+    const { error } = await client.from('thoughts').insert({ content });
+    $('saveBtn').disabled = false;
+    if (error) return status('saveStatus', 'Could not save: ' + error.message);
+    $('ideaText').value = '';
+    status('saveStatus', 'Idea saved.');
+    await loadIdeas();
+  });
+
+  async function loadIdeas() {
+    status('listStatus', 'Loading…');
+    const { data, error } = await client.from('thoughts')
+      .select('id, content, created_at').order('created_at', { ascending:false }).limit(200);
+    if (error) { status('listStatus', 'Could not load ideas: ' + error.message); return; }
+    allIdeas = data || [];
+    renderIdeas();
+    status('listStatus', allIdeas.length ? `${allIdeas.length} idea(s) shown (up to 200).` : 'No ideas yet. Capture your first thought above.');
+  }
+
+  function renderIdeas() {
+    const q = $('searchBox').value.trim().toLowerCase();
+    const items = allIdeas.filter(x => x.content.toLowerCase().includes(q));
+    $('ideaList').innerHTML = items.length ? items.map(x =>
+      `<article class="idea"><p>${esc(x.content)}</p><div class="date">${new Date(x.created_at).toLocaleString()}</div></article>`
+    ).join('') : '<p class="muted">No matching ideas.</p>';
+  }
+  $('searchBox').addEventListener('input', renderIdeas);
+  $('refreshBtn').addEventListener('click', loadIdeas);
+
+  // Restore a session after the page is reopened in this browser.
+  client = null;
+})();
+</script>
+</body>
+</html>
