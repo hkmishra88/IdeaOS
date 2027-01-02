@@ -30,6 +30,8 @@ button { border:0; border-radius:10px; padding:11px 16px; background:var(--blue)
     .idea { border-top:1px solid var(--line); padding:14px 0 }
 .idea:first-child { border-top:0 }
     .idea p { white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 7px }
+    .idea .editText { min-height:96px; margin-bottom:4px }
+    .idea .actions { margin-top:8px }
     .date { color:var(--muted); font-size:12px }
     .danger { background:#fee2e2; color:#991b1b }
     @media (max-width:480px) { main { padding:18px 12px 40px } h1 { font-size:27px } .panel { padding:15px } }
@@ -114,6 +116,7 @@ These are browser-safe connection values; never use a secret or service-role key
   const STORAGE_KEY = 'ideaos.connection';
   let client = null;
   let allIdeas = [];
+  let editingId = null;
   const isRecoveryLink = /(^|[#&])type=recovery(&|$)/.test(window.location.hash);
   const openResetPanel = () => { show('setupPanel', false); show('authPanel', false); show('appPanel', false); show('resetPanel', true); status('resetStatus', 'Type your new password.'); };
 const show = (id, yes) => $(id).classList.toggle('hidden', !yes);
@@ -223,6 +226,7 @@ if (error) return status('authStatus', error.message === 'Invalid login credenti
 $('signOutBtn').addEventListener('click', async () => {
     await client.auth.signOut();
     allIdeas = [];
+    editingId = null;
     $('ideaList').innerHTML = '<p class="muted">Loading your ideas…</p>';
     $('searchBox').value = '';
     $('saveStatus').textContent = '';
@@ -267,11 +271,45 @@ status('saveStatus', 'Idea saved.');
     const q =
 $('searchBox').value.trim().toLowerCase();
     const items = allIdeas.filter(x => String(x.content || '').toLowerCase().includes(q));
-    $('ideaList').innerHTML = items.length ? items.map(x =>
-      `<article class="idea"><p>${esc(x.content)}</p><div class="date">${new Date(x.created_at).toLocaleString()}</div></article>`
+    $('ideaList').innerHTML = items.length ? items.map(x => x.id === editingId
+      ? `<article class="idea" data-id="${esc(x.id)}"><textarea class="editText">${esc(x.content)}</textarea><div class="actions"><button class="saveEditBtn">Save changes</button><button class="secondary cancelEditBtn">Cancel</button></div></article>`
+      : `<article class="idea"><p>${esc(x.content)}</p><div class="date">${new Date(x.created_at).toLocaleString()}</div><div class="actions"><button class="secondary editBtn" data-id="${esc(x.id)}">Edit</button></div></article>`
     ).join('') : `<p class="muted">${allIdeas.length ? 'No matching ideas.' : 'No ideas yet. Capture your first thought above.'}</p>`;
-}
+  }
   $('searchBox').addEventListener('input', renderIdeas);
+
+  $('ideaList').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('.editBtn');
+    if (editBtn) {
+      editingId = editBtn.dataset.id;
+      renderIdeas();
+      const box = $('ideaList').querySelector('.editText');
+      if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+      return;
+    }
+    if (e.target.closest('.cancelEditBtn')) {
+      editingId = null;
+      renderIdeas();
+      return;
+    }
+    const saveBtn = e.target.closest('.saveEditBtn');
+    if (saveBtn) {
+      const content = saveBtn.closest('.idea').querySelector('.editText').value.trim();
+      if (!content) return status('listStatus', 'Write an idea before saving.');
+      saveBtn.disabled = true;
+      let error;
+      try {
+        ({ error } = await client.from('thoughts').update({ content }).eq('id', editingId));
+      } catch (err) {
+        error = err;
+      }
+      saveBtn.disabled = false;
+      if (error) return status('listStatus', 'Could not update idea: ' + error.message);
+      editingId = null;
+      status('listStatus', 'Idea updated.');
+      await loadIdeas();
+    }
+  });
   $('refreshBtn').addEventListener('click', loadIdeas);
 
   // Restore the saved connection and session when the page is reopened in this browser.

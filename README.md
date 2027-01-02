@@ -5,6 +5,7 @@ A simple mobile-friendly first version of IdeaOS.
 ## Included
 - Supabase email sign-up and sign-in
 - Private idea capture and listing
+- Edit saved ideas
 - Keyword search
 - Responsive mobile layout
 
