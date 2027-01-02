@@ -34,6 +34,11 @@ button { border:0; border-radius:10px; padding:11px 16px; background:var(--blue)
     .idea .actions { margin-top:8px }
     .date { color:var(--muted); font-size:12px }
     .danger { background:#fee2e2; color:#991b1b }
+    .aiLine { font-size:13px; color:#475569; background:#eff6ff; border:1px solid #dbeafe; border-radius:10px; padding:8px 10px; margin-bottom:12px }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
+    .chip { background:#f1f5f9; color:#334155; border:1px solid var(--line); border-radius:999px; padding:5px 11px; font-size:13px; font-weight:600; cursor:pointer }
+    .chip.active { background:var(--blue); border-color:var(--blue); color:white }
+    .badge { display:inline-block; background:#eff6ff; color:#1e40af; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:650; margin-right:6px }
     @media (max-width:480px) { main { padding:18px 12px 40px } h1 { font-size:27px } .panel { padding:15px } }
   </style>
 </head>
@@ -97,13 +102,15 @@ These are browser-safe connection values; never use a secret or service-role key
         <h2 style="margin:0;font-size:19px">Your ideas</h2>
         <button class="secondary" id="refreshBtn">Refresh</button>
       </div>
+      <div class="aiLine" id="aiStatus" role="status">Starting AI…</div>
       <label for="searchBox">Search your ideas</label>
-<input id="searchBox" type="search" placeholder="Search words in your ideas">
+<input id="searchBox" type="search" placeholder="Search by meaning or by words">
+      <div class="chips" id="categoryChips" aria-label="Filter ideas by category"></div>
       <div id="ideaList" style="margin-top:12px"><p class="muted">Loading your ideas…</p></div>
       <div class="status" id="listStatus" role="status"></div>
     </div>
   </section>
-<p class="muted" style="text-align:center;margin-top:24px">IdeaOS starter · Your ideas are stored in your Supabase database.</p>
+<p class="muted" style="text-align:center;margin-top:24px">IdeaOS · Your ideas are stored in your Supabase database. The AI model runs in your browser; your ideas are not sent to an AI server.</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -117,6 +124,205 @@ These are browser-safe connection values; never use a secret or service-role key
   let client = null;
   let allIdeas = [];
   let editingId = null;
+  let activeCategory = 'All';
+
+  // ---- AI: on-device topic classification and meaning search ----
+  const AI_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js';
+  const AI_MODEL = 'Xenova/all-MiniLM-L6-v2';
+  const AI_CACHE_VERSION = 2;
+  const CATEGORIES = [
+    { name: 'Work & Career', descs: ['A task at work, a meeting with my team, a deadline or a project.', 'My job, my boss or manager, a promotion, a career move or a job interview.', 'Colleagues, the office, work schedule and professional duties.'] },
+    { name: 'Business & Startup', descs: ['A business idea, a startup or a new company.', 'Customers, sales, marketing, pricing, revenue and growth.', 'A product launch, a market opportunity or a plan to sell a service.'] },
+    { name: 'Learning & Research', descs: ['Study notes from a book, a course or a lesson.', 'Learning a new skill, reading and taking notes.', 'A research topic, a question to explore or an exam to prepare for.'] },
+    { name: 'Technology & Tools', descs: ['Software, code, programming, an app or a website.', 'A feature, a technical tool, automation or AI.', 'A computer, a gadget or a bug to fix in a system.'] },
+    { name: 'Money & Finance', descs: ['A budget, savings, an investment, a pension or an index fund.', 'A salary, expenses, bills, income and tax.', 'My personal financial plan and how to spend or save money.'] },
+    { name: 'Health & Wellbeing', descs: ['Health, fitness, exercise and going to the gym.', 'Diet, food, sleep and physical training.', 'Mental health, stress, medicine, a doctor and self-care.'] },
+    { name: 'Home & Life Admin', descs: ['Things to do at home, repairs, cleaning and chores.', 'Errands and a shopping list of things to buy.', 'Family, travel plans, flights, a hotel and appointments.'] },
+    { name: 'Creative Ideas', descs: ['Writing, a blog post, a story or an article.', 'Art, drawing, music and video making.', 'Design, content creation and a creative project.'] },
+    { name: 'Personal & Goals', descs: ['A habit, a goal and a plan for my life.', 'A journal entry, a reflection on myself or personal growth.', 'A wish, a dream or a reminder about mindfulness.'] },
+    { name: 'Other', descs: ['A short random note or a miscellaneous thought with no clear topic.', 'A vague fragment, a word or a phrase with no subject.'] }
+  ];
+  const FALLBACK_WORDS = [
+    ['work', 'job', 'meeting', 'deadline', 'project', 'team', 'manager', 'boss', 'office', 'colleague', 'promotion', 'interview'],
+    ['business', 'startup', 'customer', 'sale', 'sales', 'marketing', 'revenue', 'price', 'pricing', 'launch', 'product', 'growth', 'market', 'saas', 'sell'],
+    ['learn', 'study', 'course', 'book', 'read', 'reading', 'research', 'skill', 'tutorial', 'lesson', 'exam', 'chapter'],
+    ['app', 'code', 'coding', 'software', 'website', 'tool', 'ai', 'automation', 'api', 'tech', 'feature', 'gadget', 'system', 'computer', 'bug', 'program', 'programming', 'database', 'server'],
+    ['money', 'budget', 'save', 'saving', 'savings', 'invest', 'investment', 'fund', 'expense', 'cost', 'income', 'bill', 'tax', 'salary', 'pay', 'pension', 'bank'],
+    ['health', 'fit', 'fitness', 'gym', 'diet', 'sleep', 'exercise', 'walk', 'run', 'running', 'doctor', 'dentist', 'medicine', 'stress', 'mental', 'workout'],
+    ['home', 'house', 'clean', 'repair', 'fix', 'chore', 'errand', 'shop', 'shopping', 'buy', 'family', 'travel', 'trip', 'flight', 'hotel', 'appointment'],
+    ['write', 'writing', 'wrote', 'art', 'music', 'video', 'design', 'story', 'draw', 'drawing', 'content', 'blog', 'film', 'paint'],
+    ['goal', 'habit', 'reflect', 'reflection', 'journal', 'journaling', 'personal', 'wish', 'reminder', 'life', 'dream', 'vision']
+  ];
+  const FALLBACK_RES = FALLBACK_WORDS.map(words => new RegExp('\\b(?:' + words.join('|') + ')(?:s|es|ed|ing|d)?\\b', 'gi'));
+  const ai = { status: 'off', extractor: null, catVecs: null, cache: {}, cacheKey: '', vecs: new Map() };
+  let queryVec = null, queryVecFor = '', searchTimer = null;
+
+  function hashText(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36) + '-' + s.length;
+  }
+  function packVec(a) {
+    const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function unpackVec(b64) {
+    const s = atob(b64);
+    const u = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    return new Float32Array(u.buffer);
+  }
+  function dot(a, b) {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  }
+  function setAIStatus(msg) { const el = $('aiStatus'); if (el) el.textContent = msg; }
+
+  async function embed(text) {
+    const out = await ai.extractor(text, { pooling: 'mean', normalize: true });
+    return Float32Array.from(out.data);
+  }
+
+  function avgVec(vecs) {
+    const a = new Float32Array(vecs[0].length);
+    for (const v of vecs) for (let i = 0; i < a.length; i++) a[i] += v[i];
+    let n = 0;
+    for (let i = 0; i < a.length; i++) n += a[i] * a[i];
+    n = Math.sqrt(n) || 1;
+    for (let i = 0; i < a.length; i++) a[i] /= n;
+    return a;
+  }
+
+  function keywordCounts(content) {
+    const t = String(content || '');
+    return FALLBACK_RES.map(re => (t.match(re) || []).length);
+  }
+
+  function classify(vec, text) {
+    const kw = keywordCounts(text);
+    let best = CATEGORIES.length - 1, bestScore = -1;
+    for (let i = 0; i < CATEGORIES.length; i++) {
+      let s = dot(vec, ai.catVecs[i]);
+      if (i < CATEGORIES.length - 1 && kw[i]) s += 0.12 + 0.06 * (Math.min(kw[i], 3) - 1);
+      if (s > bestScore) { bestScore = s; best = i; }
+    }
+    return best;
+  }
+
+  function fallbackCategory(content) {
+    const kw = keywordCounts(content);
+    let best = CATEGORIES.length - 1, bestScore = 0;
+    for (let i = 0; i < kw.length; i++) {
+      if (kw[i] > bestScore) { bestScore = kw[i]; best = i; }
+    }
+    return best;
+  }
+
+  function categoryOf(idea) {
+    const h = hashText(String(idea.content || ''));
+    const e = ai.cache[h];
+    if (e && typeof e.c === 'number' && CATEGORIES[e.c]) return e.c;
+    return fallbackCategory(idea.content);
+  }
+
+  function cachedVec(h) {
+    const e = ai.cache[h];
+    if (!e || !e.v) return null;
+    if (!ai.vecs.has(h)) {
+      try { ai.vecs.set(h, unpackVec(e.v)); } catch (err) { return null; }
+    }
+    return ai.vecs.get(h);
+  }
+
+  function useUserCache(userId) {
+    ai.cacheKey = 'ideaos.ai.' + (userId || 'local') + '.v' + AI_CACHE_VERSION;
+    ai.cache = {};
+    ai.vecs = new Map();
+    queryVec = null; queryVecFor = '';
+    try {
+      const raw = JSON.parse(localStorage.getItem(ai.cacheKey) || 'null');
+      if (raw && raw.items && typeof raw.items === 'object') ai.cache = raw.items;
+    } catch (e) {}
+  }
+
+  function saveAICache() {
+    if (!ai.cacheKey) return;
+    const keep = {};
+    for (const x of allIdeas) {
+      const h = hashText(String(x.content || ''));
+      if (ai.cache[h]) keep[h] = ai.cache[h];
+    }
+    ai.cache = keep;
+    try { localStorage.setItem(ai.cacheKey, JSON.stringify({ items: keep })); } catch (e) {}
+  }
+
+  const AI_READY_MSG = 'AI is on. Ideas are sorted by topic. Search finds ideas by meaning.';
+
+  async function initAI() {
+    if (ai.status === 'loading' || ai.status === 'ready') { if (ai.status === 'ready') { setAIStatus(AI_READY_MSG); await analyzeIdeas(); renderIdeas(); } return; }
+    ai.status = 'loading';
+    if (!ai.cacheKey) useUserCache('');
+    setAIStatus('Loading the AI model. This needs about 25 MB once, then the browser keeps it.');
+    try {
+      const mod = await import(AI_CDN);
+      mod.env.allowLocalModels = false;
+      const extractor = await mod.pipeline('feature-extraction', AI_MODEL, { dtype: 'q8' });
+      ai.extractor = extractor;
+      const catVecs = [];
+      for (const c of CATEGORIES) {
+        const vs = [];
+        for (const d of c.descs) vs.push(await embed(d));
+        catVecs.push(avgVec(vs));
+      }
+      ai.catVecs = catVecs;
+      ai.status = 'ready';
+      setAIStatus(AI_READY_MSG);
+      await analyzeIdeas();
+      renderIdeas();
+    } catch (e) {
+      ai.status = 'failed';
+      setAIStatus('The AI model could not load (check your internet connection). Categories and search use word matching for now.');
+      renderIdeas();
+    }
+  }
+
+  async function analyzeIdeas() {
+    if (ai.status !== 'ready') return;
+    const todo = allIdeas.filter(x => {
+      const t = String(x.content || '');
+      return t.trim() && !ai.cache[hashText(t)];
+    });
+    if (!todo.length) { setAIStatus(AI_READY_MSG); return; }
+    for (let i = 0; i < todo.length; i++) {
+      const text = String(todo[i].content || '');
+      setAIStatus(`Sorting your ideas into topics… ${i + 1} of ${todo.length}`);
+      try {
+        const v = await embed(text);
+        const c = classify(v, text);
+        ai.cache[hashText(text)] = { c, v: packVec(v) };
+      } catch (e) {}
+      if (i % 3 === 2) { saveAICache(); renderIdeas(); }
+    }
+    saveAICache();
+    setAIStatus(AI_READY_MSG);
+  }
+
+  function renderChips() {
+    const counts = new Map();
+    for (const x of allIdeas) {
+      const n = CATEGORIES[categoryOf(x)].name;
+      counts.set(n, (counts.get(n) || 0) + 1);
+    }
+    if (activeCategory !== 'All' && !counts.get(activeCategory)) activeCategory = 'All';
+    const chips = [`<button class="chip${activeCategory === 'All' ? ' active' : ''}" data-cat="All">All ${allIdeas.length}</button>`];
+    CATEGORIES.forEach(c => {
+      if (counts.get(c.name)) chips.push(`<button class="chip${activeCategory === c.name ? ' active' : ''}" data-cat="${esc(c.name)}">${esc(c.name)} ${counts.get(c.name)}</button>`);
+    });
+    $('categoryChips').innerHTML = chips.join('');
+  }
   const isRecoveryLink = /(^|[#&])type=recovery(&|$)/.test(window.location.hash);
   const openResetPanel = () => { show('setupPanel', false); show('authPanel', false); show('appPanel', false); show('resetPanel', true); status('resetStatus', 'Type your new password.'); };
 const show = (id, yes) => $(id).classList.toggle('hidden', !yes);
@@ -221,12 +427,19 @@ if (error) return status('authStatus', error.message === 'Invalid login credenti
   async function enterApp(user) {
     show('authPanel', false); show('setupPanel', false); show('appPanel', true);
     $('accountLabel').textContent = user.email || 'Signed in';
+    useUserCache(user.id);
     await loadIdeas();
+    initAI();
   }
 $('signOutBtn').addEventListener('click', async () => {
     await client.auth.signOut();
     allIdeas = [];
     editingId = null;
+    activeCategory = 'All';
+    useUserCache('');
+    $('categoryChips').innerHTML = '';
+    $('aiStatus').textContent = 'Starting AI…';
+    if (ai.status === 'ready') ai.status = 'off';
     $('ideaList').innerHTML = '<p class="muted">Loading your ideas…</p>';
     $('searchBox').value = '';
     $('saveStatus').textContent = '';
@@ -265,18 +478,69 @@ status('saveStatus', 'Idea saved.');
     allIdeas = data || [];
     renderIdeas();
     status('listStatus', allIdeas.length ? `${allIdeas.length} idea(s) shown (up to 200).` : 'No ideas yet. Capture your first thought above.');
+    if (ai.status === 'ready') analyzeIdeas().then(renderIdeas);
   }
 
   function renderIdeas() {
-    const q =
-$('searchBox').value.trim().toLowerCase();
-    const items = allIdeas.filter(x => String(x.content || '').toLowerCase().includes(q));
+    const q = $('searchBox').value.trim();
+    const qLower = q.toLowerCase();
+    let items = allIdeas.filter(x => activeCategory === 'All' || CATEGORIES[categoryOf(x)].name === activeCategory);
+    if (q) {
+      const qv = (ai.status === 'ready' && queryVec && queryVecFor === qLower) ? queryVec : null;
+      let qcat = -1;
+      if (qv) {
+        const kwq = keywordCounts(q);
+        let bs = -1;
+        for (let i = 0; i < CATEGORIES.length; i++) {
+          let s = dot(qv, ai.catVecs[i]);
+          if (i < CATEGORIES.length - 1 && kwq[i]) s += 0.12;
+          if (s > bs) { bs = s; qcat = i; }
+        }
+      }
+      const scored = [];
+      for (const x of items) {
+        const text = String(x.content || '');
+        const kw = text.toLowerCase().includes(qLower);
+        const sameCat = qcat >= 0 && categoryOf(x) === qcat;
+        let ok = kw, score = kw ? 0.1 : 0;
+        if (qv) {
+          const v = cachedVec(hashText(text));
+          if (v) {
+            const s = dot(qv, v);
+            score = s + (kw ? 0.15 : 0) + (sameCat ? 0.1 : 0);
+            if (s >= 0.2 || (sameCat && s >= 0.15)) ok = true;
+          }
+        }
+        if (ok) scored.push({ x, score });
+      }
+      if (qv) scored.sort((a, b) => b.score - a.score);
+      items = scored.map(s => s.x);
+    }
+    renderChips();
+    const catName = x => CATEGORIES[categoryOf(x)].name;
     $('ideaList').innerHTML = items.length ? items.map(x => x.id === editingId
       ? `<article class="idea" data-id="${esc(x.id)}"><textarea class="editText">${esc(x.content)}</textarea><div class="actions"><button class="saveEditBtn">Save changes</button><button class="secondary cancelEditBtn">Cancel</button></div></article>`
-      : `<article class="idea"><p>${esc(x.content)}</p><div class="date">${new Date(x.created_at).toLocaleString()}</div><div class="actions"><button class="secondary editBtn" data-id="${esc(x.id)}">Edit</button></div></article>`
+      : `<article class="idea"><p>${esc(x.content)}</p><div class="date"><span class="badge">${esc(catName(x))}</span>${new Date(x.created_at).toLocaleString()}</div><div class="actions"><button class="secondary editBtn" data-id="${esc(x.id)}">Edit</button></div></article>`
     ).join('') : `<p class="muted">${allIdeas.length ? 'No matching ideas.' : 'No ideas yet. Capture your first thought above.'}</p>`;
   }
-  $('searchBox').addEventListener('input', renderIdeas);
+
+  $('categoryChips').addEventListener('click', (e) => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    activeCategory = chip.dataset.cat || 'All';
+    renderIdeas();
+  });
+
+  $('searchBox').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      const q = $('searchBox').value.trim().toLowerCase();
+      if (q && ai.status === 'ready' && queryVecFor !== q) {
+        try { queryVec = avgVec([await embed(q), await embed('An idea about ' + q)]); queryVecFor = q; } catch (e) {}
+      }
+      renderIdeas();
+    }, 150);
+  });
 
   $('ideaList').addEventListener('click', async (e) => {
     const editBtn = e.target.closest('.editBtn');
